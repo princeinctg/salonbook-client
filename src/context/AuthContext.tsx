@@ -59,7 +59,16 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
   };
 
-  const logout = () => {
+  const logout = async () => {
+    try {
+      const { getApiBaseUrl } = await import("@/lib/config");
+      await fetch(`${getApiBaseUrl()}/auth/signout`, {
+        method: "POST",
+        credentials: "include",
+      }).catch(() => {});
+    } catch (e) {
+      // Ignore network errors on logout
+    }
     setToken(null);
     setUser(null);
     localStorage.removeItem("salonbook_token");

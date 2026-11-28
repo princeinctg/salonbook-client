@@ -39,6 +39,7 @@ export default function SignUpPage() {
       const res = await fetch(`${getApiBaseUrl()}/auth/signup`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
+        credentials: "include",
         body: JSON.stringify({
           name,
           email,

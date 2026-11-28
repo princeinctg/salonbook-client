@@ -65,6 +65,7 @@ function SignInContent() {
       const res = await fetch(`${getApiBaseUrl()}/auth/signin`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
+        credentials: "include",
         body: JSON.stringify({ email, password }),
       });
 
