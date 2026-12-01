@@ -1,7 +1,8 @@
 "use client";
 
-import React, { createContext, useContext, useState, useEffect } from "react";
+import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
+import { apiRequest, isAuthError, isNetworkError } from "@/lib/api";
 
 export interface User {
   id: string;
@@ -13,16 +14,118 @@ export interface User {
   isBlocked: boolean;
 }
 
+interface LoginOptions {
+  /**
+   * Navigate to the role dashboard immediately (default). OAuth callbacks that
+   * already perform their own navigation pass `false` to avoid double routing.
+   */
+  redirect?: boolean;
+}
+
 interface AuthContextType {
   user: User | null;
   token: string | null;
   isLoading: boolean;
-  login: (token: string, user: User) => void;
-  logout: () => void;
+  login: (token: string, user: User, options?: LoginOptions) => void;
+  logout: () => Promise<void>;
   updateUser: (user: Partial<User>) => void;
 }
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
+
+const TOKEN_KEY = "salonbook_token";
+const USER_KEY = "salonbook_user";
+
+type StoredSession = { token: string; user: User | null };
+
+type VerificationResult =
+  | { status: "valid"; token: string; user: User }
+  | { status: "invalid"; token: string }
+  | { status: "unavailable"; token: string };
+
+function loadStoredSession(): StoredSession | null {
+  if (typeof window === "undefined") return null;
+
+  try {
+    const token = localStorage.getItem(TOKEN_KEY);
+    if (!token) {
+      localStorage.removeItem(USER_KEY);
+      return null;
+    }
+
+    const rawUser = localStorage.getItem(USER_KEY);
+    let user: User | null = null;
+
+    if (rawUser) {
+      try {
+        user = JSON.parse(rawUser) as User;
+      } catch (error) {
+        console.error("Failed to parse stored SalonBook user", error);
+        localStorage.removeItem(USER_KEY);
+        user = null;
+      }
+    }
+
+    return { token, user };
+  } catch (error) {
+    console.error("Failed to load auth from localStorage", error);
+    return null;
+  }
+}
+
+function clearStoredSession(): void {
+  if (typeof window === "undefined") return;
+  try {
+    localStorage.removeItem(TOKEN_KEY);
+    localStorage.removeItem(USER_KEY);
+  } catch (error) {
+    console.error("Failed to clear stored auth", error);
+  }
+}
+
+function persistUser(user: User): void {
+  if (typeof window === "undefined") return;
+  try {
+    localStorage.setItem(USER_KEY, JSON.stringify(user));
+  } catch (error) {
+    console.error("Failed to persist auth user", error);
+  }
+}
+
+/**
+ * Validates a restored token against the API.
+ *
+ * - 401/403 => the token is genuinely invalid, the caller may sign the user out.
+ * - Network/timeout/5xx => temporary backend unavailability; keep the cached
+ *   session instead of logging the user out or redirecting.
+ */
+async function verifySession(token: string): Promise<VerificationResult> {
+  try {
+    const data = await apiRequest<{ user?: User }>(
+      "/auth/profile",
+      { method: "GET", cache: "no-store" },
+      token
+    );
+
+    if (!data?.user) {
+      return { status: "invalid", token };
+    }
+
+    return { status: "valid", token, user: data.user };
+  } catch (error) {
+    if (isAuthError(error)) {
+      return { status: "invalid", token };
+    }
+
+    // Network errors, aborts/timeouts and 5xx responses are all treated as
+    // temporary. Never surface a global "Failed to fetch" toast for this
+    // background check.
+    if (!isNetworkError(error)) {
+      console.warn("SalonBook session check failed; keeping cached session", error);
+    }
+    return { status: "unavailable", token };
+  }
+}
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
@@ -30,61 +133,130 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [isLoading, setIsLoading] = useState(true);
   const router = useRouter();
 
-  useEffect(() => {
-    try {
-      const storedToken = localStorage.getItem("salonbook_token");
-      const storedUser = localStorage.getItem("salonbook_user");
+  // One verification request per page load, even under React Strict Mode /
+  // repeated effect invocations.
+  const verificationRef = useRef<Promise<VerificationResult> | null>(null);
 
-      if (storedToken && storedUser) {
-        setToken(storedToken);
-        setUser(JSON.parse(storedUser));
-      }
-    } catch (e) {
-      console.error("Failed to load auth from localStorage", e);
-    } finally {
+  useEffect(() => {
+    let cancelled = false;
+    const stored = loadStoredSession();
+
+    if (!stored) {
+      setIsLoading(false);
+      return;
+    }
+
+    setToken(stored.token);
+
+    if (stored.user) {
+      setUser(stored.user);
+      // Show the cached session immediately; verification happens in the
+      // background so a slow/unavailable API cannot block the UI.
       setIsLoading(false);
     }
+
+    if (!verificationRef.current) {
+      verificationRef.current = verifySession(stored.token);
+    }
+
+    verificationRef.current
+      .then((result) => {
+        if (cancelled) return;
+
+        // The user may have logged in or out while the check was in flight.
+        // Only apply a result that still belongs to the current session.
+        const currentToken =
+          typeof window !== "undefined" ? localStorage.getItem(TOKEN_KEY) : null;
+        if (currentToken !== result.token) {
+          setIsLoading(false);
+          return;
+        }
+
+        if (result.status === "valid") {
+          setToken(result.token);
+          setUser(result.user);
+          persistUser(result.user);
+        } else if (result.status === "invalid") {
+          setToken(null);
+          setUser(null);
+          clearStoredSession();
+        }
+        // "unavailable": keep the cached identity, no toast, no redirect.
+
+        setIsLoading(false);
+      })
+      .catch((error) => {
+        // Defensive: verifySession should not reject, but never leave the UI
+        // stuck on the loading state if it does.
+        console.error("Unexpected session verification error", error);
+        if (!cancelled) setIsLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
-  const login = (newToken: string, newUser: User) => {
-    setToken(newToken);
-    setUser(newUser);
-    localStorage.setItem("salonbook_token", newToken);
-    localStorage.setItem("salonbook_user", JSON.stringify(newUser));
+  const login = useCallback(
+    (newToken: string, newUser: User, options: LoginOptions = {}) => {
+      setToken(newToken);
+      setUser(newUser);
 
-    if (newUser.role === "admin") {
-      router.push("/dashboard/admin");
-    } else {
-      router.push("/dashboard/customer");
-    }
-  };
+      try {
+        localStorage.setItem(TOKEN_KEY, newToken);
+      } catch (error) {
+        console.error("Failed to persist auth token", error);
+      }
+      persistUser(newUser);
 
-  const logout = async () => {
+      // A token returned by sign-in/sign-up has just been issued, so there is no
+      // need to re-check it. This also prevents an older in-flight check from
+      // overwriting the freshly authenticated session.
+      verificationRef.current = Promise.resolve({
+        status: "valid",
+        token: newToken,
+        user: newUser,
+      });
+
+      if (options.redirect !== false) {
+        router.push(newUser.role === "admin" ? "/dashboard/admin" : "/dashboard/customer");
+      }
+    },
+    [router]
+  );
+
+  const logout = useCallback(async () => {
     try {
       const { getApiBaseUrl } = await import("@/lib/config");
       await fetch(`${getApiBaseUrl()}/auth/signout`, {
         method: "POST",
         credentials: "include",
       }).catch(() => {});
-    } catch (e) {
-      // Ignore network errors on logout
+    } catch (error) {
+      // Ignore network errors on logout; local session must still be cleared.
     }
+
+    verificationRef.current = null;
     setToken(null);
     setUser(null);
-    localStorage.removeItem("salonbook_token");
-    localStorage.removeItem("salonbook_user");
+    clearStoredSession();
     router.push("/");
-  };
+  }, [router]);
 
-  const updateUser = (updatedFields: Partial<User>) => {
-    if (!user) return;
-    const updated = { ...user, ...updatedFields };
-    setUser(updated);
-    localStorage.setItem("salonbook_user", JSON.stringify(updated));
-  };
+  const updateUser = useCallback(
+    (updatedFields: Partial<User>) => {
+      if (!user) return;
+      const updated = { ...user, ...updatedFields };
+      setUser(updated);
+      persistUser(updated);
+    },
+    [user]
+  );
 
   return (
-    <AuthContext.Provider value={{ user, token, isLoading, login, logout, updateUser }}>
+    <AuthContext.Provider
+      value={{ user, token, isLoading, login, logout, updateUser }}
+    >
       {children}
     </AuthContext.Provider>
   );

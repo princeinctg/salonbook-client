@@ -1,6 +1,7 @@
 "use client";
 
-import { getApiBaseUrl, getGoogleAuthUrl } from "@/lib/config";
+import { getGoogleAuthUrl } from "@/lib/config";
+import { apiRequest } from "@/lib/api";
 import React, { useState, Suspense, useRef } from "react";
 import Link from "next/link";
 import Image from "next/image";
@@ -20,6 +21,7 @@ function SignInContent() {
   const [password, setPassword] = useState("");
   const [loading, setLoading] = useState(false);
   const oauthHandled = useRef(false);
+  const oauthErrorShown = useRef(false);
 
   const isSafeInternalPath = (value: string | null) =>
     !!value && value.startsWith("/") && !value.startsWith("//");
@@ -27,8 +29,23 @@ function SignInContent() {
   // Check for Google OAuth callback parameters on page load
   React.useEffect(() => {
     const errorParam = searchParams.get("error");
-    if (errorParam) {
+
+    if (errorParam && !oauthErrorShown.current) {
+      oauthErrorShown.current = true;
       toast.error(errorParam);
+
+      // Remove the error from the URL so re-renders, refreshes and back
+      // navigation cannot replay the same toast.
+      if (typeof window !== "undefined") {
+        const params = new URLSearchParams(window.location.search);
+        params.delete("error");
+        const query = params.toString();
+        window.history.replaceState(
+          {},
+          "",
+          `${window.location.pathname}${query ? `?${query}` : ""}${window.location.hash}`
+        );
+      }
     }
 
     if (oauthHandled.current) return;
@@ -43,7 +60,8 @@ function SignInContent() {
         toast.success("Google authentication successful!");
         // Remove the token from the visible URL/history before navigating.
         window.history.replaceState({}, "", "/sign-in");
-        login(tokenParam, parsedUser);
+        // The effect below performs the navigation; avoid routing twice.
+        login(tokenParam, parsedUser, { redirect: false });
         const destination = isSafeInternalPath(redirect)
           ? (redirect as string)
           : parsedUser.role === "admin"
@@ -62,18 +80,10 @@ function SignInContent() {
     setLoading(true);
 
     try {
-      const res = await fetch(`${getApiBaseUrl()}/auth/signin`, {
+      const data = await apiRequest<{ token: string; user: any }>("/auth/signin", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
-        credentials: "include",
         body: JSON.stringify({ email, password }),
       });
-
-      const data = await res.json();
-
-      if (!res.ok) {
-        throw new Error(data.message || "Invalid credentials");
-      }
 
       toast.success("Welcome back!");
       login(data.token, data.user);
@@ -82,7 +92,7 @@ function SignInContent() {
         router.push(redirect as string);
       }
     } catch (err: any) {
-      toast.error(err.message || "Failed to sign in");
+      toast.error(err?.message || "Failed to sign in");
     } finally {
       setLoading(false);
     }
