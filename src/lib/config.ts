@@ -8,8 +8,8 @@
 const LOCAL_API_URL = "http://localhost:5000/api";
 const LOCAL_SERVER_URL = "http://localhost:5000";
 
-export const PRODUCTION_API_URL = "https://salonbook-server-kniz.onrender.com/api";
-export const PRODUCTION_SERVER_URL = "https://salonbook-server-kniz.onrender.com";
+export const PRODUCTION_API_URL = "https://salonbook-server-production-21688bf6.up.railway.app/api";
+export const PRODUCTION_SERVER_URL = "https://salonbook-server-production-21688bf6.up.railway.app";
 export const PRODUCTION_CLIENT_URL = "https://salonbook-client.vercel.app";
 
 function trimTrailingSlashes(value: string): string {
