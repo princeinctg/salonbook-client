@@ -4,11 +4,11 @@ import { getApiBaseUrl } from "@/lib/config";
 
 import React, { useState, useEffect, useMemo, Suspense } from "react";
 import Link from "next/link";
-import { useSearchParams } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { motion } from "framer-motion";
 import { Search, Filter, Clock, ArrowRight, ArrowUpDown, X } from "lucide-react";
 import { formatPrice } from "@/lib/utils";
-import { INITIAL_SERVICES } from "@/data/initialServices";
+import { INITIAL_SERVICES, getStaticServiceKey } from "@/data/initialServices";
 
 const CATEGORIES = [
   "All",
@@ -22,6 +22,7 @@ const CATEGORIES = [
 ];
 
 function BrowseServicesContent() {
+  const router = useRouter();
   const searchParams = useSearchParams();
   const initialCat = searchParams.get("category") || "All";
 
@@ -30,6 +31,48 @@ function BrowseServicesContent() {
   const [searchTerm, setSearchTerm] = useState("");
   const [selectedCategory, setSelectedCategory] = useState(initialCat);
   const [sortOrder, setSortOrder] = useState<"default" | "low-to-high" | "high-to-low">("default");
+
+  /**
+   * Builds the details route for a service.
+   *
+   * Database services use their real `_id`. Bundled fallback services have no
+   * `_id`, so they use a stable key derived from the service name. This avoids
+   * pointing at the wrong service when the list is filtered or sorted.
+   */
+  const getServiceHref = (service: any, index: number) => {
+    if (service?._id) return `/services/${service._id}`;
+    return `/services/${getStaticServiceKey(service) || `item-${index}`}`;
+  };
+
+  const handleViewDetails = (
+    event: React.MouseEvent<HTMLAnchorElement>,
+    href: string,
+    service: any
+  ) => {
+    // Temporary diagnostic: confirms the click handler actually executes.
+    if (process.env.NODE_ENV !== "production") {
+      console.info("[SalonBook] Service CTA clicked", {
+        serviceId: service?._id,
+        href,
+      });
+    }
+
+    // Preserve native behaviour for modified clicks (new tab, download, etc.).
+    if (
+      event.defaultPrevented ||
+      event.button !== 0 ||
+      event.metaKey ||
+      event.ctrlKey ||
+      event.shiftKey ||
+      event.altKey
+    ) {
+      return;
+    }
+
+    // Navigate explicitly so the CTA never silently fails.
+    event.preventDefault();
+    router.push(href);
+  };
 
   useEffect(() => {
     async function fetchServices() {
@@ -180,7 +223,7 @@ function BrowseServicesContent() {
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-8">
           {filteredServices.map((service, index) => (
             <motion.div
-              key={service._id || index}
+              key={service.serviceName || service._id || index}
               initial={{ opacity: 0, y: 15 }}
               animate={{ opacity: 1, y: 0 }}
               transition={{ duration: 0.3, delay: index * 0.05 }}
@@ -220,8 +263,13 @@ function BrowseServicesContent() {
                 </div>
 
                 <Link
-                  href={`/services/${service._id || "item-" + index}`}
-                  className="w-full mt-4 bg-[#F8F1E8] hover:bg-[#C98573] text-[#201C1B] hover:text-white py-2.5 rounded-xl font-medium text-sm transition-all duration-200 text-center flex items-center justify-center group/btn border border-[#E8C5A8]/50"
+                  href={getServiceHref(service, index)}
+                  onClick={(event) =>
+                    handleViewDetails(event, getServiceHref(service, index), service)
+                  }
+                  data-service-id={service._id}
+                  aria-label={`View details and book ${service.serviceName}`}
+                  className="relative z-10 pointer-events-auto w-full mt-4 bg-[#F8F1E8] hover:bg-[#C98573] text-[#201C1B] hover:text-white py-2.5 rounded-xl font-medium text-sm transition-all duration-200 text-center flex items-center justify-center group/btn border border-[#E8C5A8]/50 cursor-pointer"
                 >
                   <span>View Details & Book</span>
                   <ArrowRight className="w-3.5 h-3.5 ml-1.5 transition-transform group-hover/btn:translate-x-1" />

@@ -10,7 +10,7 @@ import { toast } from "sonner";
 import { Clock, Calendar, ShieldCheck, ArrowLeft, CheckCircle2 } from "lucide-react";
 import { useAuth } from "@/context/AuthContext";
 import { formatPrice } from "@/lib/utils";
-import { INITIAL_SERVICES } from "@/data/initialServices";
+import { getStaticServiceById } from "@/data/initialServices";
 
 const TIME_SLOTS = [
   "10:00 AM",
@@ -28,9 +28,12 @@ export default function ServiceDetailsPage() {
   const { id } = useParams();
   const router = useRouter();
   const { user } = useAuth();
+  const routeId = Array.isArray(id) ? id[0] : id;
 
   const [service, setService] = useState<any>(null);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [reloadToken, setReloadToken] = useState(0);
   const [bookingLoading, setBookingLoading] = useState(false);
 
   // Form fields
@@ -42,36 +45,76 @@ export default function ServiceDetailsPage() {
   const today = new Date().toISOString().split("T")[0];
 
   useEffect(() => {
+    // Bundled fallback services are resolved locally, so clicking a card while
+    // the API is unavailable still opens the correct details page instantly.
+    const staticService = getStaticServiceById(routeId);
+    if (staticService) {
+      setService(staticService);
+      setLoadError(null);
+      setLoading(false);
+      return;
+    }
+
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 10000);
+    let cancelled = false;
+
+    setLoading(true);
+    setLoadError(null);
+
     async function loadService() {
       try {
-        const res = await fetch(`${getApiBaseUrl()}/services/${id}`);
+        const res = await fetch(`${getApiBaseUrl()}/services/${routeId}`, {
+          signal: controller.signal,
+        });
+
+        if (cancelled) return;
+
         if (res.ok) {
           const json = await res.json();
-          setService(json.data);
-        } else {
-          // Fallback to initial services if matched or mock
-          const matched = INITIAL_SERVICES.find((s, idx) => (s as any)._id === id || `featured-${idx}` === id || `item-${idx}` === id);
-          if (matched) {
-            setService(matched);
+          if (json?.data) {
+            setService(json.data);
           } else {
-            setService(INITIAL_SERVICES[0]);
+            setService(null);
+            setLoadError("Service details are unavailable right now.");
           }
+        } else {
+          setService(null);
+          setLoadError(
+            res.status === 404
+              ? "This service could not be found."
+              : "Service details are temporarily unavailable. Please try again."
+          );
         }
-      } catch (e) {
-        setService(INITIAL_SERVICES[0]);
+      } catch (error) {
+        if (cancelled) return;
+        setService(null);
+        setLoadError(
+          controller.signal.aborted
+            ? "Loading this service timed out. Please try again."
+            : "Service details are temporarily unavailable. Please check your connection and try again."
+        );
       } finally {
-        setLoading(false);
+        clearTimeout(timeoutId);
+        if (!cancelled) setLoading(false);
       }
     }
+
     loadService();
-  }, [id]);
+
+    return () => {
+      cancelled = true;
+      clearTimeout(timeoutId);
+      controller.abort();
+    };
+  }, [routeId, reloadToken]);
 
   const handleBooking = async (e: React.FormEvent) => {
     e.preventDefault();
 
     if (!user) {
       toast.error("Please sign in as a customer to book an appointment");
-      router.push(`/sign-in?redirect=/services/${id}`);
+      router.push(`/sign-in?redirect=/services/${routeId}`);
       return;
     }
 
@@ -90,6 +133,16 @@ export default function ServiceDetailsPage() {
       return;
     }
 
+    // Never send the hardcoded fallback ObjectId that used to book an unrelated
+    // service. Only book real services that came from the database.
+    const bookingServiceId = service?._id || service?.id;
+    if (!bookingServiceId || !/^[a-fA-F0-9]{24}$/.test(String(bookingServiceId))) {
+      toast.error(
+        "This showcase service cannot be booked right now. Please refresh once live services are available."
+      );
+      return;
+    }
+
     setBookingLoading(true);
 
     try {
@@ -100,7 +153,7 @@ export default function ServiceDetailsPage() {
           Authorization: `Bearer ${localStorage.getItem("salonbook_token")}`,
         },
         body: JSON.stringify({
-          serviceId: service._id || "6afd2ffa6c1c0387b5ba26ec", // fallback valid ObjectId if mock
+          serviceId: bookingServiceId,
           appointmentDate,
           timeSlot,
           message,
@@ -133,10 +186,22 @@ export default function ServiceDetailsPage() {
   if (!service) {
     return (
       <div className="max-w-7xl mx-auto px-4 py-20 text-center space-y-4">
-        <h2 className="text-2xl font-bold">Service Not Found</h2>
-        <Link href="/services" className="text-[#C98573] underline">
-          Return to Browse Services
-        </Link>
+        <h2 className="text-2xl font-bold text-[#201C1B]">Service Unavailable</h2>
+        <p className="text-sm text-gray-600">
+          {loadError || "We could not load this service right now."}
+        </p>
+        <div className="flex items-center justify-center space-x-4 pt-2">
+          <button
+            type="button"
+            onClick={() => setReloadToken((token) => token + 1)}
+            className="bg-[#C98573] hover:bg-[#B86B57] text-white px-5 py-2.5 rounded-full text-sm font-semibold transition-colors"
+          >
+            Try Again
+          </button>
+          <Link href="/services" className="text-[#C98573] underline text-sm">
+            Return to Browse Services
+          </Link>
+        </div>
       </div>
     );
   }

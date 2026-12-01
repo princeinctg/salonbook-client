@@ -72,3 +72,38 @@ export const INITIAL_SERVICES = [
     status: "active",
   },
 ];
+
+const STATIC_SERVICE_PREFIX = "item";
+
+/**
+ * Returns a stable, deterministic key for one of the bundled fallback services.
+ *
+ * The static list is used whenever the API is unreachable, so these keys must be
+ * derived from the service identity (name) rather than from the index of a
+ * filtered/sorted list. Using the filtered index previously produced links that
+ * pointed at the wrong fallback service after filtering or sorting.
+ */
+export function getStaticServiceKey(
+  service: { serviceName?: string } | null | undefined
+): string | null {
+  if (!service?.serviceName) return null;
+  const index = INITIAL_SERVICES.findIndex(
+    (item) => item.serviceName === service.serviceName
+  );
+  return index >= 0 ? `${STATIC_SERVICE_PREFIX}-${index}` : null;
+}
+
+/**
+ * Resolves a route id such as `item-3` (or the legacy `featured-3`) back to the
+ * matching bundled service. Returns `undefined` for real database ids so the
+ * details page can fetch them from the API.
+ */
+export function getStaticServiceById(
+  id: string | string[] | null | undefined
+): (typeof INITIAL_SERVICES)[number] | undefined {
+  const key = Array.isArray(id) ? id[0] : id;
+  if (!key) return undefined;
+  const match = /^(?:item|featured)-(\d+)$/.exec(key);
+  if (!match) return undefined;
+  return INITIAL_SERVICES[Number(match[1])];
+}
