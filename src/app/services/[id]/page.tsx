@@ -10,7 +10,6 @@ import { toast } from "sonner";
 import { Clock, Calendar, ShieldCheck, ArrowLeft, CheckCircle2 } from "lucide-react";
 import { useAuth } from "@/context/AuthContext";
 import { formatPrice } from "@/lib/utils";
-import { getStaticServiceById } from "@/data/initialServices";
 
 const TIME_SLOTS = [
   "10:00 AM",
@@ -45,18 +44,10 @@ export default function ServiceDetailsPage() {
   const today = new Date().toISOString().split("T")[0];
 
   useEffect(() => {
-    // Bundled fallback services are resolved locally, so clicking a card while
-    // the API is unavailable still opens the correct details page instantly.
-    const staticService = getStaticServiceById(routeId);
-    if (staticService) {
-      setService(staticService);
-      setLoadError(null);
-      setLoading(false);
-      return;
-    }
-
+    // Always resolve real database ids. There is intentionally no static
+    // fallback: a backend outage must surface as an error, not fake data.
     const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 10000);
+    const timeoutId = setTimeout(() => controller.abort(), 15000);
     let cancelled = false;
 
     setLoading(true);
@@ -66,6 +57,7 @@ export default function ServiceDetailsPage() {
       try {
         const res = await fetch(`${getApiBaseUrl()}/services/${routeId}`, {
           signal: controller.signal,
+          headers: { Accept: "application/json" },
         });
 
         if (cancelled) return;
@@ -138,7 +130,7 @@ export default function ServiceDetailsPage() {
     const bookingServiceId = service?._id || service?.id;
     if (!bookingServiceId || !/^[a-fA-F0-9]{24}$/.test(String(bookingServiceId))) {
       toast.error(
-        "This showcase service cannot be booked right now. Please refresh once live services are available."
+        "This service cannot be booked right now. Please refresh the page and try again."
       );
       return;
     }

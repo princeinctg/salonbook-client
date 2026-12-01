@@ -18,7 +18,6 @@ import {
   Award,
 } from "lucide-react";
 import { formatPrice } from "@/lib/utils";
-import { INITIAL_SERVICES } from "@/data/initialServices";
 
 const CATEGORIES = [
   { name: "Haircut & Styling", icon: "✂️", desc: "Precision cuts, fades & styling" },
@@ -31,27 +30,61 @@ const CATEGORIES = [
 ];
 
 export default function HomePage() {
-  const [services, setServices] = useState<any[]>(INITIAL_SERVICES);
+  // Featured services come from the live API only; no static fallback is used.
+  const [services, setServices] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [reloadToken, setReloadToken] = useState(0);
 
   useEffect(() => {
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 15000);
+    let cancelled = false;
+
     async function loadServices() {
+      setLoading(true);
+      setLoadError(null);
+
       try {
-        const res = await fetch(`${getApiBaseUrl()}/services`);
-        if (res.ok) {
-          const json = await res.json();
-          if (json.data && json.data.length > 0) {
-            setServices(json.data);
-          }
+        const res = await fetch(`${getApiBaseUrl()}/services`, {
+          signal: controller.signal,
+          headers: { Accept: "application/json" },
+        });
+
+        if (!res.ok) {
+          throw new Error(`Request failed with status ${res.status}`);
         }
-      } catch (e) {
-        // Fallback to rich initial services
+
+        const json = await res.json();
+        if (cancelled) return;
+
+        if (!Array.isArray(json?.data)) {
+          throw new Error("Unexpected response from the services API");
+        }
+
+        setServices(json.data);
+      } catch (error) {
+        if (cancelled) return;
+        setServices([]);
+        setLoadError(
+          controller.signal.aborted
+            ? "The services request timed out."
+            : "We could not load the featured services right now."
+        );
       } finally {
-        setLoading(false);
+        clearTimeout(timeoutId);
+        if (!cancelled) setLoading(false);
       }
     }
+
     loadServices();
-  }, []);
+
+    return () => {
+      cancelled = true;
+      clearTimeout(timeoutId);
+      controller.abort();
+    };
+  }, [reloadToken]);
 
   return (
     <div className="overflow-hidden">
@@ -136,64 +169,101 @@ export default function HomePage() {
           </p>
         </div>
 
-        {/* Service Cards Grid (At least 6 services) */}
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-8">
-          {services.slice(0, 6).map((service, index) => (
-            /* ================= ANIMATION 2: SERVICE CARD HOVER ================= */
-            <motion.div
-              key={service._id || index}
-              initial={{ opacity: 0, y: 20 }}
-              whileInView={{ opacity: 1, y: 0 }}
-              viewport={{ once: true }}
-              transition={{ duration: 0.5, delay: index * 0.1 }}
-              whileHover={{ y: -8 }}
-              className="bg-white rounded-2xl overflow-hidden shadow-sm hover:shadow-xl border border-[#E8C5A8]/40 transition-all duration-300 flex flex-col group"
-            >
-              {/* Card Image with Zoom */}
-              <div className="relative h-56 w-full overflow-hidden bg-gray-100">
-                <img
-                  src={service.image}
-                  alt={service.serviceName}
-                  className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-110"
-                />
-                <span className="absolute top-3 right-3 bg-[#201C1B]/80 backdrop-blur-md text-[#E8C5A8] text-xs font-semibold px-3 py-1 rounded-full border border-[#E8C5A8]/30">
-                  {service.category}
-                </span>
+        {/* Service Cards Grid */}
+        {loading ? (
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-8">
+            {Array.from({ length: 6 }).map((_, index) => (
+              <div
+                key={index}
+                className="bg-white rounded-2xl overflow-hidden shadow-sm border border-[#E8C5A8]/40 animate-pulse"
+              >
+                <div className="h-56 w-full bg-[#EDE4DA]" />
+                <div className="p-6 space-y-3">
+                  <div className="h-4 w-1/2 bg-[#EDE4DA] rounded" />
+                  <div className="h-5 w-3/4 bg-[#EDE4DA] rounded" />
+                  <div className="h-3 w-full bg-[#EDE4DA] rounded" />
+                  <div className="h-10 w-full bg-[#EDE4DA] rounded-xl" />
+                </div>
               </div>
-
-              {/* Card Body */}
-              <div className="p-6 flex-grow flex flex-col justify-between space-y-4">
-                <div>
-                  <div className="flex items-center justify-between text-xs text-gray-500 mb-2">
-                    <span className="flex items-center">
-                      <Clock className="w-3.5 h-3.5 mr-1 text-[#C98573]" />
-                      {service.duration} mins
-                    </span>
-                    <span className="font-bold text-lg text-[#C98573]">
-                      {formatPrice(service.price)}
-                    </span>
-                  </div>
-
-                  <h3 className="text-lg font-bold text-[#201C1B] group-hover:text-[#C98573] transition-colors line-clamp-1">
-                    {service.serviceName}
-                  </h3>
-
-                  <p className="text-xs text-gray-600 line-clamp-2 mt-2 leading-relaxed">
-                    {service.description}
-                  </p>
+            ))}
+          </div>
+        ) : loadError ? (
+          <div className="text-center py-14 bg-white rounded-2xl border border-dashed border-[#E8C5A8] p-8">
+            <h3 className="text-lg font-bold text-[#201C1B]">Unable to Load Featured Services</h3>
+            <p className="text-sm text-gray-500 max-w-md mx-auto mt-1 mb-6">{loadError}</p>
+            <button
+              onClick={() => setReloadToken((token) => token + 1)}
+              className="bg-[#C98573] text-white px-5 py-2.5 rounded-full text-xs font-semibold hover:bg-[#B86B57] transition-colors"
+            >
+              Try Again
+            </button>
+          </div>
+        ) : services.length === 0 ? (
+          <div className="text-center py-14 bg-white rounded-2xl border border-dashed border-[#E8C5A8] p-8">
+            <h3 className="text-lg font-bold text-[#201C1B]">No Services Available Yet</h3>
+            <p className="text-sm text-gray-500 max-w-md mx-auto mt-1">
+              New treatments will appear here as soon as they are published.
+            </p>
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-8">
+            {services.slice(0, 6).map((service, index) => (
+              /* ================= ANIMATION 2: SERVICE CARD HOVER ================= */
+              <motion.div
+                key={service._id || service.id || index}
+                initial={{ opacity: 0, y: 20 }}
+                whileInView={{ opacity: 1, y: 0 }}
+                viewport={{ once: true }}
+                transition={{ duration: 0.5, delay: index * 0.1 }}
+                whileHover={{ y: -8 }}
+                className="bg-white rounded-2xl overflow-hidden shadow-sm hover:shadow-xl border border-[#E8C5A8]/40 transition-all duration-300 flex flex-col group"
+              >
+                {/* Card Image with Zoom */}
+                <div className="relative h-56 w-full overflow-hidden bg-gray-100">
+                  <img
+                    src={service.image}
+                    alt={service.serviceName}
+                    className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-110"
+                  />
+                  <span className="absolute top-3 right-3 bg-[#201C1B]/80 backdrop-blur-md text-[#E8C5A8] text-xs font-semibold px-3 py-1 rounded-full border border-[#E8C5A8]/30">
+                    {service.category}
+                  </span>
                 </div>
 
-                <Link
-                  href={`/services/${service._id || "featured-" + index}`}
-                  className="w-full mt-4 bg-[#F8F1E8] hover:bg-[#C98573] text-[#201C1B] hover:text-white py-2.5 rounded-xl font-medium text-sm transition-all duration-200 text-center flex items-center justify-center group/btn border border-[#E8C5A8]/50"
-                >
-                  <span>View Details</span>
-                  <ArrowRight className="w-3.5 h-3.5 ml-1.5 transition-transform group-hover/btn:translate-x-1" />
-                </Link>
-              </div>
-            </motion.div>
-          ))}
-        </div>
+                {/* Card Body */}
+                <div className="p-6 flex-grow flex flex-col justify-between space-y-4">
+                  <div>
+                    <div className="flex items-center justify-between text-xs text-gray-500 mb-2">
+                      <span className="flex items-center">
+                        <Clock className="w-3.5 h-3.5 mr-1 text-[#C98573]" />
+                        {service.duration} mins
+                      </span>
+                      <span className="font-bold text-lg text-[#C98573]">
+                        {formatPrice(service.price)}
+                      </span>
+                    </div>
+
+                    <h3 className="text-lg font-bold text-[#201C1B] group-hover:text-[#C98573] transition-colors line-clamp-1">
+                      {service.serviceName}
+                    </h3>
+
+                    <p className="text-xs text-gray-600 line-clamp-2 mt-2 leading-relaxed">
+                      {service.description}
+                    </p>
+                  </div>
+
+                  <Link
+                    href={`/services/${service._id || service.id}`}
+                    className="w-full mt-4 bg-[#F8F1E8] hover:bg-[#C98573] text-[#201C1B] hover:text-white py-2.5 rounded-xl font-medium text-sm transition-all duration-200 text-center flex items-center justify-center group/btn border border-[#E8C5A8]/50"
+                  >
+                    <span>View Details</span>
+                    <ArrowRight className="w-3.5 h-3.5 ml-1.5 transition-transform group-hover/btn:translate-x-1" />
+                  </Link>
+                </div>
+              </motion.div>
+            ))}
+          </div>
+        )}
 
         <div className="text-center mt-12">
           <Link
