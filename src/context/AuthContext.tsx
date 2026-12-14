@@ -312,6 +312,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           setToken(null);
           setUser(null);
           clearStoredSession();
+          // A stale stored token must not block a fresh cookie session
+          // (e.g. the one Google sign-in just established).
+          const cookieUser = await restoreFromCookie();
+          if (cookieUser) {
+            setUser(cookieUser);
+            persistUser(cookieUser);
+            setSessionHint();
+            return cookieUser;
+          }
           return null;
         }
         // "unavailable": keep the cached identity.
