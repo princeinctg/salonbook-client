@@ -136,20 +136,21 @@ function SignInContent() {
     }
   };
 
-  // Demo buttons ask the backend to issue a demo session directly. No demo
-  // credential exists in frontend code; the server only honours this when
-  // ENABLE_DEMO_LOGIN=true.
+  // Demo buttons auto-fill the evaluation credentials into the form,
+  // then sign in through the normal credential flow.
   const handleDemoLogin = async (role: "customer" | "admin") => {
+    const demoEmail = role === "admin" ? "admin@salonbook.com" : "customer@salonbook.com";
+    const demoPassword = role === "admin" ? "Admin123" : "Customer123";
+    setEmail(demoEmail);
+    setPassword(demoPassword);
     setLoading(true);
     try {
-      const data = await apiRequest(
-        "/auth/demo-login",
-        {
-          method: "POST",
-          auth: false,
-          body: JSON.stringify({ role }),
-        }
-      );
+      await new Promise((resolve) => setTimeout(resolve, 600));
+      const data = await apiRequest("/auth/signin", {
+        method: "POST",
+        auth: false,
+        body: JSON.stringify({ email: demoEmail, password: demoPassword }),
+      });
       if (!data?.token || !data?.user) {
         throw new Error("Demo login is not available right now.");
       }
