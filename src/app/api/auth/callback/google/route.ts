@@ -65,12 +65,23 @@ export async function GET(request: NextRequest) {
   const primary = getPrimaryServerBaseUrl();
   const backup = getBackupServerBaseUrl();
   let serverBase = primary;
-  if (backup && backup !== primary && !(await isBackendHealthy(primary))) {
-    console.warn(
-      "[SalonBook] Primary backend health check failed in Google callback; " +
-        "handing the authorization code to the backup backend."
-    );
-    serverBase = backup;
+  if (backup && backup !== primary) {
+    // Fail over only when the backup is actually healthy. A cold-starting
+    // primary fails the short health check but wakes during the flow;
+    // handing the code to an equally unhealthy backup would break a
+    // sign-in that would otherwise have worked. The whole flow stays on
+    // one backend host either way.
+    const [primaryHealthy, backupHealthy] = await Promise.all([
+      isBackendHealthy(primary),
+      isBackendHealthy(backup),
+    ]);
+    if (!primaryHealthy && backupHealthy) {
+      console.warn(
+        "[SalonBook] Primary backend unhealthy, backup healthy in Google " +
+          "callback; handing the authorization code to the backup backend."
+      );
+      serverBase = backup;
+    }
   }
 
   const target = new URL(`${serverBase}/api/auth/google/callback`);

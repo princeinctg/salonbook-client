@@ -136,14 +136,32 @@ function SignInContent() {
     }
   };
 
-  const handleQuickCustomer = () => {
-    setEmail("customer@salonbook.com");
-    setPassword("Customer123");
-  };
-
-  const handleQuickAdmin = () => {
-    setEmail("admin@salonbook.com");
-    setPassword("Admin123");
+  // Demo buttons ask the backend to issue a demo session directly. No demo
+  // credential exists in frontend code; the server only honours this when
+  // ENABLE_DEMO_LOGIN=true.
+  const handleDemoLogin = async (role: "customer" | "admin") => {
+    setLoading(true);
+    try {
+      const data = await apiRequest(
+        "/auth/demo-login",
+        {
+          method: "POST",
+          auth: false,
+          body: JSON.stringify({ role }),
+        }
+      );
+      if (!data?.token || !data?.user) {
+        throw new Error("Demo login is not available right now.");
+      }
+      toast.success(
+        role === "admin" ? "Signed in as Demo Admin" : "Signed in as Demo Customer"
+      );
+      login(data.token, data.user);
+    } catch (err: any) {
+      toast.error(err?.message || "Demo login is not available right now.");
+    } finally {
+      setLoading(false);
+    }
   };
 
   const handleGoogleSignIn = async () => {
@@ -175,27 +193,27 @@ function SignInContent() {
           <p className="text-xs text-gray-500">Access your appointments or manage operations</p>
         </div>
 
-        {/* Quick Testing Role Presets (development only) */}
-        {process.env.NODE_ENV !== "production" && (
+        {/* Demo role shortcuts (server-issued sessions, no credentials here) */}
         <div className="bg-[#FAF6F2] p-3 rounded-2xl border border-[#E8C5A8]/40 flex gap-2">
           <button
             type="button"
-            onClick={handleQuickCustomer}
-            className="flex-1 py-1.5 px-2 rounded-xl bg-white text-xs font-semibold text-[#201C1B] border border-gray-200 hover:border-[#C98573] transition-colors flex items-center justify-center"
+            onClick={() => handleDemoLogin("customer")}
+            disabled={loading}
+            className="flex-1 py-1.5 px-2 rounded-xl bg-white text-xs font-semibold text-[#201C1B] border border-gray-200 hover:border-[#C98573] transition-colors flex items-center justify-center disabled:opacity-60"
           >
             <User className="w-3.5 h-3.5 mr-1 text-[#C98573]" />
             Customer Demo
           </button>
           <button
             type="button"
-            onClick={handleQuickAdmin}
-            className="flex-1 py-1.5 px-2 rounded-xl bg-white text-xs font-semibold text-[#201C1B] border border-gray-200 hover:border-[#C98573] transition-colors flex items-center justify-center"
+            onClick={() => handleDemoLogin("admin")}
+            disabled={loading}
+            className="flex-1 py-1.5 px-2 rounded-xl bg-white text-xs font-semibold text-[#201C1B] border border-gray-200 hover:border-[#C98573] transition-colors flex items-center justify-center disabled:opacity-60"
           >
             <ShieldCheck className="w-3.5 h-3.5 mr-1 text-[#C98573]" />
             Admin Demo
           </button>
         </div>
-        )}
 
         <form onSubmit={handleSubmit} className="space-y-4">
           <div>

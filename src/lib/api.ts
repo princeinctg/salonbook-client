@@ -363,8 +363,11 @@ async function isBackendHealthy(
 
 /**
  * Google sign-in start URL on the primary backend, or on the backup when
- * the primary health check fails. Falls back to the primary URL when no
- * backup is configured.
+ * the primary is unhealthy AND the backup is healthy. A primary that is
+ * merely cold-starting (Render free tier can take ~30s to wake) fails the
+ * short health check but will wake during the OAuth flow, so failing over
+ * to an equally unhealthy backup would break sign-in that would otherwise
+ * have worked. When both look unhealthy, stay on the primary.
  */
 export async function resolveGoogleSignInUrl(options: {
   returnTo?: string;
@@ -375,12 +378,16 @@ export async function resolveGoogleSignInUrl(options: {
   if (!backup || backup === primary) {
     return getGoogleAuthUrl({ ...options, serverBaseUrl: primary });
   }
-  if (await isBackendHealthy(primary)) {
-    return getGoogleAuthUrl({ ...options, serverBaseUrl: primary });
+  const [primaryHealthy, backupHealthy] = await Promise.all([
+    isBackendHealthy(primary),
+    isBackendHealthy(backup),
+  ]);
+  if (!primaryHealthy && backupHealthy) {
+    console.warn(
+      "[SalonBook API] Primary backend unhealthy, backup healthy; " +
+        "starting Google sign-in on the backup backend."
+    );
+    return getGoogleAuthUrl({ ...options, serverBaseUrl: backup });
   }
-  console.warn(
-    "[SalonBook API] Primary backend health check failed; " +
-      "starting Google sign-in on the backup backend."
-  );
-  return getGoogleAuthUrl({ ...options, serverBaseUrl: backup });
+  return getGoogleAuthUrl({ ...options, serverBaseUrl: primary });
 }
