@@ -10,7 +10,6 @@ import { formatPrice } from "@/lib/utils";
 
 function PaymentSuccessContent() {
   const searchParams = useSearchParams();
-  const sessionId = searchParams.get("session_id");
   const appointmentId = searchParams.get("appointment_id");
 
   const [appointment, setAppointment] = useState<any>(null);
@@ -26,28 +25,23 @@ function PaymentSuccessContent() {
       try {
         const token = localStorage.getItem("salonbook_token");
 
-        // If mock session, trigger simulated webhook/success verification
-        if (sessionId && sessionId.startsWith("cs_test_mock")) {
-          await apiFetch(`/payments/simulate-success`, {
+        // Payment is confirmed only by the server after Stripe's verified
+        // webhook; this page never marks anything paid. Poll briefly so a
+        // webhook that lands a moment after the redirect is reflected.
+        for (let attempt = 0; attempt < 5; attempt++) {
+          const res = await apiFetch(`/appointments/${appointmentId}`, {
             credentials: "include",
-            method: "POST",
-            headers: {
-              "Content-Type": "application/json",
-              ...authHeaders(token)
-            },
-            body: JSON.stringify({ appointmentId, sessionId }),
+            headers: { ...authHeaders(token) },
           });
-        }
 
-        // Fetch refreshed appointment
-        const res = await apiFetch(`/appointments/${appointmentId}`, {
-          credentials: "include",
-          headers: { ...authHeaders(token) },
-        });
-
-        if (res.ok) {
-          const json = await res.json();
-          setAppointment(json.data);
+          if (res.ok) {
+            const json = await res.json();
+            setAppointment(json.data);
+            if (json.data?.paymentStatus === "Paid") break;
+          }
+          if (attempt < 4) {
+            await new Promise((resolve) => setTimeout(resolve, 2000));
+          }
         }
       } catch (e) {
         console.error(e);
@@ -57,7 +51,7 @@ function PaymentSuccessContent() {
     }
 
     verifyAndLoad();
-  }, [appointmentId, sessionId]);
+  }, [appointmentId]);
 
   const service = appointment?.serviceId || {};
 
@@ -70,13 +64,19 @@ function PaymentSuccessContent() {
 
         <div className="space-y-2">
           <span className="text-xs font-bold uppercase tracking-widest text-[#C98573]">
-            Transaction Complete
+            {appointment?.paymentStatus === "Paid"
+              ? "Transaction Complete"
+              : "Verification Pending"}
           </span>
           <h1 className="text-2xl sm:text-3xl font-serif font-bold text-[#201C1B]">
-            Payment Confirmed!
+            {appointment?.paymentStatus === "Paid"
+              ? "Payment Confirmed!"
+              : "Confirming Your Payment…"}
           </h1>
           <p className="text-xs text-gray-500">
-            Your appointment has been officially confirmed and secured in our salon calendar.
+            {appointment?.paymentStatus === "Paid"
+              ? "Your appointment has been officially confirmed and secured in our salon calendar."
+              : "Stripe is verifying your payment with our server. This usually takes a few seconds — check My Appointments for the final status."}
           </p>
         </div>
 
