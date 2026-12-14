@@ -71,13 +71,6 @@ export default function AdminServicesPage() {
       });
       if (!res.ok) {
         const data = await res.json().catch(() => null);
-        // The demo admin is intentionally blocked from destructive actions
-        // by the backend guard (403); say so instead of a generic failure.
-        if (res.status === 403) {
-          throw new Error(
-            "Deletion is disabled in Demo Mode. Sign in with a real admin account to delete services."
-          );
-        }
         throw new Error(data?.message || "Failed to delete service");
       }
       toast.success("Service deleted successfully");
