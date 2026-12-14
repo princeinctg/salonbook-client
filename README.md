@@ -4,6 +4,19 @@ Frontend application for SalonBook – Luxury Salon Appointment Booking Platform
 
 ---
 
+## Demo Credentials (for evaluation)
+
+Use these accounts on the live site. Both use email and password login, and the Sign In page demo buttons auto-fill them.
+
+| Role | Email | Password |
+|---|---|---|
+| Admin | admin@salonbook.com | Admin123 |
+| Customer | customer@salonbook.com | Customer123 |
+
+The admin account opens the Admin Dashboard (services, appointments, users and transactions). The customer account opens the Customer Dashboard.
+
+---
+
 ## Important Features
 - **Brand Identity**: Features the custom transparent Rose Gold and Ivory SalonBook logo in Navbar, Footer, Auth pages, and Dashboards.
 - **Trimly-Inspired Aesthetics**: Warm Ivory (`#F8F1E8`), Rose Gold (`#C98573`), and Deep Charcoal (`#201C1B`) color palette with responsive card styling and empty states.
