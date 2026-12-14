@@ -1,6 +1,6 @@
 "use client";
 
-import { getApiBaseUrl } from "@/lib/config";
+import { apiFetch, authHeaders } from "@/lib/api";
 
 import React, { useState } from "react";
 import { useRouter } from "next/navigation";
@@ -82,11 +82,12 @@ export default function AddServicePage() {
     setSubmitting(true);
     try {
       const token = localStorage.getItem("salonbook_token");
-      const res = await fetch(`${getApiBaseUrl()}/services`, {
+      const res = await apiFetch(`/services`, {
+        credentials: "include",
         method: "POST",
         headers: {
           "Content-Type": "application/json",
-          Authorization: `Bearer ${token}`,
+          ...authHeaders(token)
         },
         body: JSON.stringify({
           serviceName,

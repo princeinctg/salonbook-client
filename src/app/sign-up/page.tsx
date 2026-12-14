@@ -1,6 +1,6 @@
 "use client";
 
-import { getApiBaseUrl, getGoogleAuthUrl } from "@/lib/config";
+import { apiRequest, resolveGoogleSignInUrl } from "@/lib/api";
 import React, { useState } from "react";
 import Link from "next/link";
 import Image from "next/image";
@@ -36,10 +36,11 @@ export default function SignUpPage() {
     setLoading(true);
 
     try {
-      const res = await fetch(`${getApiBaseUrl()}/auth/signup`, {
+      // Route through the shared API client: 15s timeout, tolerant body
+      // parsing, and the mapped network-error message instead of a raw
+      // "Failed to fetch" or a stuck "Registering..." button.
+      const data = await apiRequest<{ token: string; user: any }>("/auth/signup", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
-        credentials: "include",
         body: JSON.stringify({
           name,
           email,
@@ -47,12 +48,11 @@ export default function SignUpPage() {
           phone,
           image,
         }),
+        auth: false,
       });
 
-      const data = await res.json();
-
-      if (!res.ok) {
-        throw new Error(data.message || "Failed to create account");
+      if (!data?.token || !data?.user) {
+        throw new Error("Invalid sign-up response");
       }
 
       toast.success("Account created successfully!");
@@ -64,9 +64,10 @@ export default function SignUpPage() {
     }
   };
 
-  const handleGoogleSignIn = () => {
-    // Always use the deployed API in production; never fall back to localhost.
-    window.location.href = getGoogleAuthUrl({
+  const handleGoogleSignIn = async () => {
+    // Always use a deployed API in production; never fall back to localhost.
+    // Render is primary, Railway backup (chosen via a short health check).
+    window.location.href = await resolveGoogleSignInUrl({
       returnTo: window.location.origin,
       redirect: "/dashboard/customer",
     });

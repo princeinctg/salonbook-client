@@ -1,6 +1,6 @@
 "use client";
 
-import { getApiBaseUrl } from "@/lib/config";
+import { apiFetch, authHeaders } from "@/lib/api";
 
 import React, { useState } from "react";
 import { toast } from "sonner";
@@ -22,11 +22,12 @@ export default function AdminProfilePage() {
 
     try {
       const token = localStorage.getItem("salonbook_token");
-      const res = await fetch(`${getApiBaseUrl()}/auth/profile`, {
+      const res = await apiFetch(`/auth/profile`, {
+        credentials: "include",
         method: "PATCH",
         headers: {
           "Content-Type": "application/json",
-          Authorization: `Bearer ${token}`,
+          ...authHeaders(token)
         },
         body: JSON.stringify({ name, phone, image }),
       });

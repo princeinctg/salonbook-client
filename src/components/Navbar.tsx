@@ -8,7 +8,7 @@ import { useAuth } from "@/context/AuthContext";
 import { User as UserIcon, LogOut, LayoutDashboard, Menu, X, Scissors } from "lucide-react";
 
 export function Navbar() {
-  const { user, logout } = useAuth();
+  const { user, logout, isLoading } = useAuth();
   const pathname = usePathname();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [dropdownOpen, setDropdownOpen] = useState(false);
@@ -51,8 +51,12 @@ export function Navbar() {
             Browse Services
           </Link>
 
-          {/* User authenticated vs unauthenticated */}
-          {user ? (
+          {/* User authenticated vs unauthenticated. While the session is being
+              restored, show a neutral placeholder instead of flashing the
+              signed-out buttons. */}
+          {isLoading ? (
+            <div className="h-9 w-28 rounded-full bg-gray-200 animate-pulse" aria-label="Loading session" />
+          ) : user ? (
             <div className="relative">
               <button
                 onClick={() => setDropdownOpen(!dropdownOpen)}
@@ -157,7 +161,7 @@ export function Navbar() {
             Browse Services
           </Link>
 
-          {user ? (
+          {isLoading ? null : user ? (
             <div className="pt-4 border-t border-gray-100 space-y-2">
               <div className="text-xs text-gray-500">Signed in as {user.name} ({user.role})</div>
               <Link

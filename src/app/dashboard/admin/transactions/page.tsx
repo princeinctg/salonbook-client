@@ -1,6 +1,6 @@
 "use client";
 
-import { getApiBaseUrl } from "@/lib/config";
+import { apiFetch, authHeaders } from "@/lib/api";
 
 import React, { useEffect, useState } from "react";
 import { DashboardLayout } from "@/components/DashboardLayout";
@@ -15,8 +15,9 @@ export default function AdminTransactionsPage() {
     async function loadTransactions() {
       try {
         const token = localStorage.getItem("salonbook_token");
-        const res = await fetch(`${getApiBaseUrl()}/dashboard/admin/transactions`, {
-          headers: { Authorization: `Bearer ${token}` },
+        const res = await apiFetch(`/dashboard/admin/transactions`, {
+          credentials: "include",
+          headers: { ...authHeaders(token) },
         });
         if (res.ok) {
           const json = await res.json();

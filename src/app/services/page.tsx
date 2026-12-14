@@ -1,6 +1,6 @@
 "use client";
 
-import { getApiBaseUrl } from "@/lib/config";
+import { apiFetch } from "@/lib/api";
 
 import React, { useState, useEffect, useMemo, Suspense } from "react";
 import Link from "next/link";
@@ -79,7 +79,7 @@ function BrowseServicesContent() {
       setLoadError(null);
 
       try {
-        const res = await fetch(`${getApiBaseUrl()}/services`, {
+        const res = await apiFetch(`/services`, {
           signal: controller.signal,
           headers: { Accept: "application/json" },
         });

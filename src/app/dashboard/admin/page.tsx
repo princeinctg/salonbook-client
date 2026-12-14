@@ -1,6 +1,6 @@
 "use client";
 
-import { getApiBaseUrl } from "@/lib/config";
+import { apiRequest, isAuthError } from "@/lib/api";
 
 import React, { useEffect, useState } from "react";
 import Link from "next/link";
@@ -16,8 +16,10 @@ import {
   Plus,
 } from "lucide-react";
 import { formatPrice } from "@/lib/utils";
+import { useAuth } from "@/context/AuthContext";
 
 export default function AdminDashboardPage() {
+  const { logout } = useAuth();
   const [stats, setStats] = useState({
     totalCustomers: 0,
     totalActiveServices: 0,
@@ -33,22 +35,24 @@ export default function AdminDashboardPage() {
   useEffect(() => {
     async function fetchStats() {
       try {
-        const token = localStorage.getItem("salonbook_token");
-        const res = await fetch(`${getApiBaseUrl()}/dashboard/admin`, {
-          headers: { Authorization: `Bearer ${token}` },
-        });
-        if (res.ok) {
-          const json = await res.json();
-          setStats(json.data);
-        }
+        // Shared API client: 15s timeout, cookie credentials, and no
+        // "Bearer null" header. A 401 means the session is genuinely gone:
+        // sign out so DashboardLayout redirects to sign-in instead of
+        // rendering an empty dashboard.
+        const json = await apiRequest<{ data: typeof stats }>("/dashboard/admin");
+        setStats(json.data);
       } catch (e) {
+        if (isAuthError(e)) {
+          await logout();
+          return;
+        }
         console.error(e);
       } finally {
         setLoading(false);
       }
     }
     fetchStats();
-  }, []);
+  }, [logout]);
 
   return (
     <DashboardLayout role="admin">

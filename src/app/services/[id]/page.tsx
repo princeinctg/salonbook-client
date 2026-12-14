@@ -1,6 +1,6 @@
 "use client";
 
-import { getApiBaseUrl } from "@/lib/config";
+import { apiFetch, authHeaders } from "@/lib/api";
 
 import React, { useState, useEffect } from "react";
 import { useParams, useRouter } from "next/navigation";
@@ -55,7 +55,7 @@ export default function ServiceDetailsPage() {
 
     async function loadService() {
       try {
-        const res = await fetch(`${getApiBaseUrl()}/services/${routeId}`, {
+        const res = await apiFetch(`/services/${routeId}`, {
           signal: controller.signal,
           headers: { Accept: "application/json" },
         });
@@ -138,11 +138,12 @@ export default function ServiceDetailsPage() {
     setBookingLoading(true);
 
     try {
-      const res = await fetch(`${getApiBaseUrl()}/appointments`, {
+      const res = await apiFetch(`/appointments`, {
+        credentials: "include",
         method: "POST",
         headers: {
           "Content-Type": "application/json",
-          Authorization: `Bearer ${localStorage.getItem("salonbook_token")}`,
+          ...authHeaders(localStorage.getItem("salonbook_token"))
         },
         body: JSON.stringify({
           serviceId: bookingServiceId,

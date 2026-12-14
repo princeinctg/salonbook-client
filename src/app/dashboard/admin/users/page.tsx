@@ -1,6 +1,6 @@
 "use client";
 
-import { getApiBaseUrl } from "@/lib/config";
+import { apiFetch, authHeaders } from "@/lib/api";
 
 import React, { useEffect, useState } from "react";
 import { toast } from "sonner";
@@ -15,8 +15,9 @@ export default function AdminUsersPage() {
   const loadUsers = async () => {
     try {
       const token = localStorage.getItem("salonbook_token");
-      const res = await fetch(`${getApiBaseUrl()}/dashboard/admin/users`, {
-        headers: { Authorization: `Bearer ${token}` },
+      const res = await apiFetch(`/dashboard/admin/users`, {
+        credentials: "include",
+        headers: { ...authHeaders(token) },
       });
       if (res.ok) {
         const json = await res.json();
@@ -39,11 +40,12 @@ export default function AdminUsersPage() {
 
     try {
       const token = localStorage.getItem("salonbook_token");
-      const res = await fetch(`${getApiBaseUrl()}/dashboard/admin/users/${id}/block`, {
+      const res = await apiFetch(`/dashboard/admin/users/${id}/block`, {
+        credentials: "include",
         method: "PATCH",
         headers: {
           "Content-Type": "application/json",
-          Authorization: `Bearer ${token}`,
+          ...authHeaders(token)
         },
         body: JSON.stringify({ isBlocked: !currentBlocked }),
       });

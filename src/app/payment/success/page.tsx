@@ -1,6 +1,6 @@
 "use client";
 
-import { getApiBaseUrl } from "@/lib/config";
+import { apiFetch, authHeaders } from "@/lib/api";
 
 import React, { useEffect, useState, Suspense } from "react";
 import Link from "next/link";
@@ -28,19 +28,21 @@ function PaymentSuccessContent() {
 
         // If mock session, trigger simulated webhook/success verification
         if (sessionId && sessionId.startsWith("cs_test_mock")) {
-          await fetch(`${getApiBaseUrl()}/payments/simulate-success`, {
+          await apiFetch(`/payments/simulate-success`, {
+            credentials: "include",
             method: "POST",
             headers: {
               "Content-Type": "application/json",
-              Authorization: `Bearer ${token}`,
+              ...authHeaders(token)
             },
             body: JSON.stringify({ appointmentId, sessionId }),
           });
         }
 
         // Fetch refreshed appointment
-        const res = await fetch(`${getApiBaseUrl()}/appointments/${appointmentId}`, {
-          headers: { Authorization: `Bearer ${token}` },
+        const res = await apiFetch(`/appointments/${appointmentId}`, {
+          credentials: "include",
+          headers: { ...authHeaders(token) },
         });
 
         if (res.ok) {

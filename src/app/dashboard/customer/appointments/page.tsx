@@ -1,6 +1,6 @@
 "use client";
 
-import { getApiBaseUrl } from "@/lib/config";
+import { apiFetch, authHeaders } from "@/lib/api";
 
 import React, { useEffect, useState } from "react";
 import Image from "next/image";
@@ -18,8 +18,9 @@ export default function CustomerAppointmentsPage() {
   const loadAppointments = async () => {
     try {
       const token = localStorage.getItem("salonbook_token");
-      const res = await fetch(`${getApiBaseUrl()}/appointments/my`, {
-        headers: { Authorization: `Bearer ${token}` },
+      const res = await apiFetch(`/appointments/my`, {
+        credentials: "include",
+        headers: { ...authHeaders(token) },
       });
       if (res.ok) {
         const json = await res.json();
@@ -43,9 +44,10 @@ export default function CustomerAppointmentsPage() {
     setActionLoading(id);
     try {
       const token = localStorage.getItem("salonbook_token");
-      const res = await fetch(`${getApiBaseUrl()}/appointments/${id}/cancel`, {
+      const res = await apiFetch(`/appointments/${id}/cancel`, {
+        credentials: "include",
         method: "PATCH",
-        headers: { Authorization: `Bearer ${token}` },
+        headers: { ...authHeaders(token) },
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.message || "Failed to cancel");
@@ -63,11 +65,12 @@ export default function CustomerAppointmentsPage() {
     setActionLoading(id);
     try {
       const token = localStorage.getItem("salonbook_token");
-      const res = await fetch(`${getApiBaseUrl()}/payments/create-checkout-session`, {
+      const res = await apiFetch(`/payments/create-checkout-session`, {
+        credentials: "include",
         method: "POST",
         headers: {
           "Content-Type": "application/json",
-          Authorization: `Bearer ${token}`,
+          ...authHeaders(token)
         },
         body: JSON.stringify({ appointmentId: id }),
       });

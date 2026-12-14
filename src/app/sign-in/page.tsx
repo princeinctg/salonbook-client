@@ -1,7 +1,6 @@
 "use client";
 
-import { getGoogleAuthUrl } from "@/lib/config";
-import { apiRequest } from "@/lib/api";
+import { apiRequest, resolveGoogleSignInUrl } from "@/lib/api";
 import React, { useState, Suspense, useRef } from "react";
 import Link from "next/link";
 import Image from "next/image";
@@ -15,7 +14,7 @@ function SignInContent() {
   const searchParams = useSearchParams();
   const redirect = searchParams.get("redirect") || "";
 
-  const { login } = useAuth();
+  const { login, refreshSession } = useAuth();
 
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -50,30 +49,61 @@ function SignInContent() {
 
     if (oauthHandled.current) return;
 
+    const googleSuccess = searchParams.get("google") === "success";
     const tokenParam = searchParams.get("token");
     const userParam = searchParams.get("user");
-    if (tokenParam && userParam) {
-      oauthHandled.current = true;
+    if (!googleSuccess && !(tokenParam && userParam)) return;
+    oauthHandled.current = true;
+
+    // Strip OAuth parameters from the URL so refreshes and back navigation
+    // cannot replay them. `redirect` is captured in this closure already.
+    if (typeof window !== "undefined") {
+      const params = new URLSearchParams(window.location.search);
+      params.delete("google");
+      params.delete("token");
+      params.delete("user");
+      params.delete("redirect");
+      const query = params.toString();
+      window.history.replaceState(
+        {},
+        "",
+        `${window.location.pathname}${query ? `?${query}` : ""}${window.location.hash}`
+      );
+    }
+
+    (async () => {
       try {
-        // useSearchParams already URL-decodes the value exactly once.
-        const parsedUser = JSON.parse(userParam);
+        if (tokenParam && userParam) {
+          // Older servers still send the token in the URL. Store it, but
+          // never trust the user/role from the URL: refreshSession() verifies
+          // against GET /auth/profile and the verified user wins.
+          let parsedUser: any = null;
+          try {
+            parsedUser = JSON.parse(userParam);
+          } catch {
+            parsedUser = null;
+          }
+          if (!parsedUser) throw new Error("Invalid Google response");
+          login(tokenParam, parsedUser, { redirect: false });
+        }
+        const verifiedUser = await refreshSession();
+        if (!verifiedUser) {
+          toast.error("Google sign-in could not be completed. Please try again.");
+          return;
+        }
         toast.success("Google authentication successful!");
-        // Remove the token from the visible URL/history before navigating.
-        window.history.replaceState({}, "", "/sign-in");
-        // The effect below performs the navigation; avoid routing twice.
-        login(tokenParam, parsedUser, { redirect: false });
         const destination = isSafeInternalPath(redirect)
           ? (redirect as string)
-          : parsedUser.role === "admin"
+          : verifiedUser.role === "admin"
           ? "/dashboard/admin"
           : "/dashboard/customer";
         router.replace(destination);
       } catch (err) {
-        console.error("Failed to parse Google user payload", err);
+        console.error("Failed to complete Google sign-in", err);
         toast.error("Google sign-in could not be completed. Please try again.");
       }
-    }
-  }, [searchParams, login, redirect, router]);
+    })();
+  }, [searchParams, login, refreshSession, redirect, router]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -83,10 +113,18 @@ function SignInContent() {
       const data = await apiRequest<{ token: string; user: any }>("/auth/signin", {
         method: "POST",
         body: JSON.stringify({ email, password }),
+        // Auth endpoints must not carry a stale stored token.
+        auth: false,
       });
 
+      if (!data?.token || !data?.user) {
+        throw new Error("Invalid sign-in response");
+      }
+
       toast.success("Welcome back!");
-      login(data.token, data.user);
+      // login() navigates to the role dashboard itself; only navigate
+      // separately when an explicit safe redirect was requested.
+      login(data.token, data.user, { redirect: !isSafeInternalPath(redirect) });
 
       if (isSafeInternalPath(redirect)) {
         router.push(redirect as string);
@@ -108,10 +146,12 @@ function SignInContent() {
     setPassword("Admin123");
   };
 
-  const handleGoogleSignIn = () => {
-    // Initiate Real Google OAuth 2.0 Flow against the deployed API.
-    // Let the API pick the role-based dashboard unless a safe path was requested.
-    window.location.href = getGoogleAuthUrl({
+  const handleGoogleSignIn = async () => {
+    // Initiate Real Google OAuth 2.0 Flow. A top-level navigation cannot
+    // fail over mid-flight, so the backend (Render primary, Railway backup)
+    // is chosen with a short health check first. Let the API pick the
+    // role-based dashboard unless a safe path was requested.
+    window.location.href = await resolveGoogleSignInUrl({
       returnTo: window.location.origin,
       redirect: isSafeInternalPath(redirect) ? (redirect as string) : undefined,
     });
@@ -135,7 +175,8 @@ function SignInContent() {
           <p className="text-xs text-gray-500">Access your appointments or manage operations</p>
         </div>
 
-        {/* Quick Testing Role Presets */}
+        {/* Quick Testing Role Presets (development only) */}
+        {process.env.NODE_ENV !== "production" && (
         <div className="bg-[#FAF6F2] p-3 rounded-2xl border border-[#E8C5A8]/40 flex gap-2">
           <button
             type="button"
@@ -154,6 +195,7 @@ function SignInContent() {
             Admin Demo
           </button>
         </div>
+        )}
 
         <form onSubmit={handleSubmit} className="space-y-4">
           <div>

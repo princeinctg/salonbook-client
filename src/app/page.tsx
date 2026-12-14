@@ -1,6 +1,6 @@
 "use client";
 
-import { getApiBaseUrl } from "@/lib/config";
+import { apiFetch } from "@/lib/api";
 
 import React, { useEffect, useState } from "react";
 import Link from "next/link";
@@ -46,7 +46,7 @@ export default function HomePage() {
       setLoadError(null);
 
       try {
-        const res = await fetch(`${getApiBaseUrl()}/services`, {
+        const res = await apiFetch(`/services`, {
           signal: controller.signal,
           headers: { Accept: "application/json" },
         });

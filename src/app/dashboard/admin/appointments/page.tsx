@@ -1,6 +1,6 @@
 "use client";
 
-import { getApiBaseUrl } from "@/lib/config";
+import { apiFetch, authHeaders } from "@/lib/api";
 
 import React, { useEffect, useState } from "react";
 import { toast } from "sonner";
@@ -16,8 +16,9 @@ export default function AdminAppointmentsPage() {
   const loadAppointments = async () => {
     try {
       const token = localStorage.getItem("salonbook_token");
-      const res = await fetch(`${getApiBaseUrl()}/appointments/admin/all`, {
-        headers: { Authorization: `Bearer ${token}` },
+      const res = await apiFetch(`/appointments/admin/all`, {
+        credentials: "include",
+        headers: { ...authHeaders(token) },
       });
       if (res.ok) {
         const json = await res.json();
@@ -38,11 +39,12 @@ export default function AdminAppointmentsPage() {
     setActionLoading(id);
     try {
       const token = localStorage.getItem("salonbook_token");
-      const res = await fetch(`${getApiBaseUrl()}/appointments/admin/${id}/status`, {
+      const res = await apiFetch(`/appointments/admin/${id}/status`, {
+        credentials: "include",
         method: "PATCH",
         headers: {
           "Content-Type": "application/json",
-          Authorization: `Bearer ${token}`,
+          ...authHeaders(token)
         },
         body: JSON.stringify({ status }),
       });

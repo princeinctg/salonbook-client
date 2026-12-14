@@ -2,7 +2,7 @@
 
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { apiRequest, isAuthError, isNetworkError } from "@/lib/api";
+import { apiFetch, apiRequest, isAuthError, isNetworkError } from "@/lib/api";
 
 export interface User {
   id: string;
@@ -29,6 +29,12 @@ interface AuthContextType {
   login: (token: string, user: User, options?: LoginOptions) => void;
   logout: () => Promise<void>;
   updateUser: (user: Partial<User>) => void;
+  /**
+   * Re-establishes the session from the stored token or the HttpOnly cookie,
+   * verifying against GET /auth/profile. Used after OAuth redirects, where
+   * the session may exist only as a cookie. Returns the verified user or null.
+   */
+  refreshSession: () => Promise<User | null>;
 }
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
@@ -73,6 +79,29 @@ function loadStoredSession(): StoredSession | null {
   }
 }
 
+/**
+ * Session-hint cookie on the FRONTEND domain. The real session cookie is
+ * HttpOnly and scoped to whichever backend hostname issued it (Render or
+ * Railway), so Next.js middleware on the frontend domain can never see it.
+ * This hint carries no credential — just "a session probably exists" — so
+ * middleware can route signed-out visitors to sign-in. The API still
+ * validates the actual JWT on every request.
+ */
+const SESSION_HINT_COOKIE = "salonbook_session";
+const SESSION_HINT_MAX_AGE = 30 * 24 * 60 * 60; // 30 days, matches JWT life
+
+function setSessionHint(): void {
+  if (typeof document === "undefined") return;
+  const secure = window.location.protocol === "https:" ? "; Secure" : "";
+  document.cookie =
+    `${SESSION_HINT_COOKIE}=1; Path=/; Max-Age=${SESSION_HINT_MAX_AGE}; SameSite=Lax${secure}`;
+}
+
+function clearSessionHint(): void {
+  if (typeof document === "undefined") return;
+  document.cookie = `${SESSION_HINT_COOKIE}=; Path=/; Max-Age=0; SameSite=Lax`;
+}
+
 function clearStoredSession(): void {
   if (typeof window === "undefined") return;
   try {
@@ -81,6 +110,7 @@ function clearStoredSession(): void {
   } catch (error) {
     console.error("Failed to clear stored auth", error);
   }
+  clearSessionHint();
 }
 
 function persistUser(user: User): void {
@@ -127,6 +157,30 @@ async function verifySession(token: string): Promise<VerificationResult> {
   }
 }
 
+/**
+ * Restores a session from the HttpOnly cookie alone (no stored token). The
+ * cookie is sent because apiRequest defaults to `credentials: "include"`.
+ * Returns the verified user, or null when there is no cookie session (401)
+ * or the backend cannot be reached. The user always comes from the API, so a
+ * cookie-only session is as trustworthy as a token session.
+ */
+async function restoreFromCookie(): Promise<User | null> {
+  try {
+    const data = await apiRequest<{ user?: User }>("/auth/profile", {
+      method: "GET",
+      cache: "no-store",
+    });
+    return data?.user ?? null;
+  } catch (error) {
+    if (isAuthError(error)) return null;
+    // Network/5xx: unknown, not invalid — the caller keeps whatever it has.
+    if (!isNetworkError(error)) {
+      console.warn("SalonBook cookie session check failed", error);
+    }
+    return null;
+  }
+}
+
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [token, setToken] = useState<string | null>(null);
@@ -142,7 +196,22 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     const stored = loadStoredSession();
 
     if (!stored) {
-      setIsLoading(false);
+      // No stored token: the HttpOnly cookie alone may still hold a session
+      // (e.g. after Google sign-in, or if localStorage was cleared). Try it
+      // before concluding the visitor is signed out.
+      restoreFromCookie()
+        .then((cookieUser) => {
+          if (cancelled) return;
+          if (cookieUser) {
+            setUser(cookieUser);
+            persistUser(cookieUser);
+            setSessionHint();
+          }
+          setIsLoading(false);
+        })
+        .catch(() => {
+          if (!cancelled) setIsLoading(false);
+        });
       return;
     }
 
@@ -176,6 +245,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           setToken(result.token);
           setUser(result.user);
           persistUser(result.user);
+          setSessionHint();
         } else if (result.status === "invalid") {
           setToken(null);
           setUser(null);
@@ -208,6 +278,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         console.error("Failed to persist auth token", error);
       }
       persistUser(newUser);
+      setSessionHint();
 
       // A token returned by sign-in/sign-up has just been issued, so there is no
       // need to re-check it. This also prevents an older in-flight check from
@@ -225,13 +296,51 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     [router]
   );
 
+  const refreshSession = useCallback(async (): Promise<User | null> => {
+    const stored = loadStoredSession();
+    try {
+      if (stored) {
+        const result = await verifySession(stored.token);
+        if (result.status === "valid") {
+          setToken(result.token);
+          setUser(result.user);
+          persistUser(result.user);
+          setSessionHint();
+          return result.user;
+        }
+        if (result.status === "invalid") {
+          setToken(null);
+          setUser(null);
+          clearStoredSession();
+          return null;
+        }
+        // "unavailable": keep the cached identity.
+        return stored.user;
+      }
+      const cookieUser = await restoreFromCookie();
+      if (cookieUser) {
+        setUser(cookieUser);
+        persistUser(cookieUser);
+        setSessionHint();
+        return cookieUser;
+      }
+      return null;
+    } catch (error) {
+      console.error("SalonBook session refresh failed", error);
+      return stored?.user ?? null;
+    }
+  }, []);
+
   const logout = useCallback(async () => {
     try {
-      const { getApiBaseUrl } = await import("@/lib/config");
-      await fetch(`${getApiBaseUrl()}/auth/signout`, {
-        method: "POST",
-        credentials: "include",
-      }).catch(() => {});
+      // Send the Bearer token (not just the cookie): the cookie is scoped to
+      // whichever backend issued it, while the token lets either backend
+      // revoke the session in the shared database. apiFetch fails over, so
+      // sign-out still reaches a backend when the primary is down.
+      const stored = loadStoredSession();
+      await apiFetch("/auth/signout", { method: "POST" }, stored?.token).catch(
+        () => {}
+      );
     } catch (error) {
       // Ignore network errors on logout; local session must still be cleared.
     }
@@ -255,7 +364,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   return (
     <AuthContext.Provider
-      value={{ user, token, isLoading, login, logout, updateUser }}
+      value={{ user, token, isLoading, login, logout, updateUser, refreshSession }}
     >
       {children}
     </AuthContext.Provider>
