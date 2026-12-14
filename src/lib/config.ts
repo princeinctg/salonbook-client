@@ -1,18 +1,21 @@
 /**
- * Centralised runtime URL configuration — dual production backends.
+ * Centralised runtime URL configuration — three production backends.
  *
- * SalonBook runs two interchangeable Express backends against the same
- * MongoDB Atlas database:
+ * SalonBook runs three interchangeable Express backends against the same
+ * MongoDB Atlas database, in failover priority order:
  *
- *   Primary: Render  (NEXT_PUBLIC_API_URL)
- *   Backup:  Railway (NEXT_PUBLIC_BACKUP_API_URL)
+ *   1. Primary:  Render  (NEXT_PUBLIC_API_URL)
+ *   2. Backup:   Render  (NEXT_PUBLIC_BACKUP_API_URL)
+ *   3. Tertiary: Railway (NEXT_PUBLIC_TERTIARY_API_URL)
  *
- * The API layer (src/lib/api.ts) always tries the primary first and fails
- * over to the backup only when the primary is unreachable, times out, or
- * returns a gateway/server failure. Every URL is resolved here so a missing
- * `NEXT_PUBLIC_*` variable can never make a production deployment fall back
- * to localhost, and local development never silently fails over to a
- * production backend.
+ * Browser API traffic goes to one stable gateway URL on the frontend
+ * domain (/api/gateway/*, see src/app/api/gateway/[...path]/route.ts);
+ * the gateway proxies to the backends in priority order. The backend URLs
+ * here are still used server-side by the gateway and for Google OAuth
+ * host selection (top-level navigation cannot go through the proxy).
+ * Every URL is resolved here so a missing variable can never make a
+ * production deployment fall back to localhost, and local development
+ * never silently fails over to a production backend.
  */
 const LOCAL_API_URL = "http://localhost:5000/api";
 const LOCAL_SERVER_URL = "http://localhost:5000";
@@ -22,9 +25,9 @@ export const PRODUCTION_PRIMARY_API_URL =
   "https://salonbook-server-kniz.onrender.com/api";
 export const PRODUCTION_PRIMARY_SERVER_URL =
   "https://salonbook-server-kniz.onrender.com";
-export const PRODUCTION_BACKUP_API_URL =
+export const PRODUCTION_TERTIARY_API_URL =
   "https://salonbook-server-production.up.railway.app/api";
-export const PRODUCTION_BACKUP_SERVER_URL =
+export const PRODUCTION_TERTIARY_SERVER_URL =
   "https://salonbook-server-production.up.railway.app";
 export const PRODUCTION_CLIENT_URL = "https://salonbook-client.vercel.app";
 
@@ -98,27 +101,43 @@ export function getPrimaryApiBaseUrl(): string {
 }
 
 /**
- * Backup (Railway) API base URL, or null when no backup should be used.
- * In production the Railway fallback applies when the variable is unset.
- * In local development there is deliberately no implicit backup: failing
- * over from a stopped local server to the production database would be a
- * dangerous surprise. Set NEXT_PUBLIC_BACKUP_API_URL explicitly to test
- * failover locally (e.g. a second local server instance).
+ * Backup (second Render service) API base URL, or null when not configured.
+ * There is deliberately no production fallback: until the salonbook-backup
+ * Render service exists and NEXT_PUBLIC_BACKUP_API_URL is set, failover
+ * goes primary -> tertiary. In local development there is also no implicit
+ * backup: failing over from a stopped local server to production would be
+ * a dangerous surprise. Set the variable explicitly to test locally.
  */
 export function getBackupApiBaseUrl(): string | null {
   const configured = process.env.NEXT_PUBLIC_BACKUP_API_URL?.trim();
   if (configured && !(isLoopbackUrl(configured) && !isLocalRuntime())) {
     return withApiSuffix(trimTrailingSlashes(configured));
   }
-  if (isLocalRuntime()) return null;
-  return PRODUCTION_BACKUP_API_URL;
+  return null;
 }
 
-/** Ordered API base URLs: primary first, backup second (when configured). */
+/**
+ * Tertiary (Railway) API base URL, or null in local development unless
+ * explicitly configured. In production the Railway fallback applies when
+ * the variable is unset.
+ */
+export function getTertiaryApiBaseUrl(): string | null {
+  const configured = process.env.NEXT_PUBLIC_TERTIARY_API_URL?.trim();
+  if (configured && !(isLoopbackUrl(configured) && !isLocalRuntime())) {
+    return withApiSuffix(trimTrailingSlashes(configured));
+  }
+  if (isLocalRuntime()) return null;
+  return PRODUCTION_TERTIARY_API_URL;
+}
+
+/** Ordered API base URLs in failover priority order, de-duplicated. */
 export function getApiBaseUrls(): string[] {
-  const primary = getPrimaryApiBaseUrl();
-  const backup = getBackupApiBaseUrl();
-  return backup && backup !== primary ? [primary, backup] : [primary];
+  const urls = [
+    getPrimaryApiBaseUrl(),
+    getBackupApiBaseUrl(),
+    getTertiaryApiBaseUrl(),
+  ].filter((u): u is string => Boolean(u));
+  return Array.from(new Set(urls));
 }
 
 /** Primary API base URL. Kept for existing call sites; prefer apiFetch. */
@@ -137,7 +156,7 @@ export function getPrimaryServerBaseUrl(): string {
   return withoutApiSuffix(getPrimaryApiBaseUrl()) || PRODUCTION_PRIMARY_SERVER_URL;
 }
 
-/** Backup (Railway) server origin, or null when no backup is configured. */
+/** Backup (second Render) server origin, or null when not configured. */
 export function getBackupServerBaseUrl(): string | null {
   const explicit = process.env.NEXT_PUBLIC_BACKUP_SERVER_URL?.trim();
   if (explicit && !(isLoopbackUrl(explicit) && !isLocalRuntime())) {
@@ -147,14 +166,39 @@ export function getBackupServerBaseUrl(): string | null {
   return backupApi ? withoutApiSuffix(backupApi) : null;
 }
 
+/** Tertiary (Railway) server origin, or null when not configured. */
+export function getTertiaryServerBaseUrl(): string | null {
+  const explicit = process.env.NEXT_PUBLIC_TERTIARY_SERVER_URL?.trim();
+  if (explicit && !(isLoopbackUrl(explicit) && !isLocalRuntime())) {
+    return trimTrailingSlashes(explicit);
+  }
+  const tertiaryApi = getTertiaryApiBaseUrl();
+  return tertiaryApi ? withoutApiSuffix(tertiaryApi) : null;
+}
+
+/** Ordered server origins in failover priority order, de-duplicated. */
+export function getServerBaseUrls(): string[] {
+  const urls = [
+    getPrimaryServerBaseUrl(),
+    getBackupServerBaseUrl(),
+    getTertiaryServerBaseUrl(),
+  ].filter((u): u is string => Boolean(u));
+  return Array.from(new Set(urls));
+}
+
 /** Primary server origin. Kept for existing call sites. */
 export function getServerBaseUrl(): string {
   return getPrimaryServerBaseUrl();
 }
 
-/** Human-readable backend identity for logs: `primary (host)` / `backup (host)`. */
+/** Human-readable backend identity for logs: `primary (host)` etc. */
 export function describeBackend(apiBaseUrl: string): string {
-  const role = apiBaseUrl === getPrimaryApiBaseUrl() ? "primary" : "backup";
+  const role =
+    apiBaseUrl === getPrimaryApiBaseUrl()
+      ? "primary"
+      : apiBaseUrl === getBackupApiBaseUrl()
+        ? "backup"
+        : "tertiary";
   try {
     return `${role} (${new URL(apiBaseUrl).host})`;
   } catch {

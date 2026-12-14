@@ -1,18 +1,16 @@
 import { NextRequest, NextResponse } from "next/server";
-import {
-  getBackupServerBaseUrl,
-  getPrimaryServerBaseUrl,
-} from "@/lib/config";
+import { getServerBaseUrls } from "@/lib/config";
 
 // Google redirects here because this exact URL is the Authorized redirect URI
 // registered for the OAuth client in Google Cloud Console. The authorization
 // code is then handed to the Express API, which performs the token exchange.
 //
-// Dual-backend routing: the code is handed to the primary (Render) backend,
-// or to the backup (Railway) when a short health check shows the primary is
-// unreachable or its database is disconnected. The health check does not
-// consume the single-use authorization code, and both backends verify the
-// OAuth state with the same shared secret, so either can complete the flow.
+// Three-backend routing: the code is handed to the highest-priority healthy
+// backend (Render primary -> Render backup -> Railway tertiary). The health
+// check does not consume the single-use authorization code, and all
+// backends verify the OAuth state with the same shared secret, so any of
+// them can complete the flow. This bridge URL is the stable OAuth callback
+// regardless of which backend is active.
 export const dynamic = "force-dynamic";
 
 async function isBackendHealthy(
@@ -62,25 +60,25 @@ export async function GET(request: NextRequest) {
     );
   }
 
-  const primary = getPrimaryServerBaseUrl();
-  const backup = getBackupServerBaseUrl();
-  let serverBase = primary;
-  if (backup && backup !== primary) {
-    // Fail over only when the backup is actually healthy. A cold-starting
-    // primary fails the short health check but wakes during the flow;
-    // handing the code to an equally unhealthy backup would break a
-    // sign-in that would otherwise have worked. The whole flow stays on
-    // one backend host either way.
-    const [primaryHealthy, backupHealthy] = await Promise.all([
-      isBackendHealthy(primary),
-      isBackendHealthy(backup),
-    ]);
-    if (!primaryHealthy && backupHealthy) {
-      console.warn(
-        "[SalonBook] Primary backend unhealthy, backup healthy in Google " +
-          "callback; handing the authorization code to the backup backend."
-      );
-      serverBase = backup;
+  const servers = getServerBaseUrls();
+  let serverBase = servers[0];
+  if (servers.length > 1) {
+    // Move down the priority list only to a backend that is actually
+    // healthy. A cold-starting primary fails the short health check but
+    // wakes during the flow; handing the code to an equally unhealthy
+    // backend would break a sign-in that would otherwise have worked.
+    // The whole flow stays on one backend host either way.
+    const health = await Promise.all(servers.map((s) => isBackendHealthy(s)));
+    if (!health[0]) {
+      const firstHealthy = servers.findIndex((_, i) => health[i]);
+      if (firstHealthy > 0) {
+        console.warn(
+          `[SalonBook] Primary backend unhealthy in Google callback; ` +
+            `handing the authorization code to backend #${firstHealthy + 1} ` +
+            `(${new URL(servers[firstHealthy]).host}).`
+        );
+        serverBase = servers[firstHealthy];
+      }
     }
   }
 
