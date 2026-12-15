@@ -1,4 +1,5 @@
 import { getGoogleAuthUrl, getServerBaseUrls } from "@/lib/config";
+import { getBetterAuthToken } from "@/lib/auth-client";
 
 /**
  * API layer: one stable gateway URL on the frontend domain.
@@ -115,7 +116,14 @@ export async function apiFetch(
       headers.set("Authorization", `Bearer ${token}`);
     } else if (typeof window !== "undefined") {
       const storedToken = localStorage.getItem("salonbook_token");
-      if (storedToken) headers.set("Authorization", `Bearer ${storedToken}`);
+      if (storedToken) {
+        headers.set("Authorization", `Bearer ${storedToken}`);
+      } else {
+        // Better Auth session: attach its short-lived JWT for the
+        // Express backend's JWKS verification path.
+        const baToken = await getBetterAuthToken().catch(() => null);
+        if (baToken) headers.set("Authorization", `Bearer ${baToken}`);
+      }
     }
   }
   if (

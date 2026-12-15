@@ -16,7 +16,12 @@ export function middleware(request: NextRequest) {
   const hasSessionHint = request.cookies.get("salonbook_session")?.value === "1";
   // Same-host deployments (local dev) may also present the real cookie.
   const hasTokenCookie = Boolean(request.cookies.get("salonbook_token")?.value);
-  if (!hasSessionHint && !hasTokenCookie) {
+  // Better Auth session cookie is first-party on this domain.
+  const hasBetterAuthSession = Boolean(
+    request.cookies.get("better-auth.session_token")?.value ||
+      request.cookies.get("__Secure-better-auth.session_token")?.value
+  );
+  if (!hasSessionHint && !hasTokenCookie && !hasBetterAuthSession) {
     const signIn = new URL("/sign-in", request.url);
     signIn.searchParams.set("redirect", request.nextUrl.pathname);
     return NextResponse.redirect(signIn);

@@ -1,6 +1,6 @@
 "use client";
 
-import { apiRequest, resolveGoogleSignInUrl } from "@/lib/api";
+import { authClient } from "@/lib/auth-client";
 import React, { useState } from "react";
 import Link from "next/link";
 import Image from "next/image";
@@ -11,7 +11,7 @@ import { useAuth } from "@/context/AuthContext";
 
 export default function SignUpPage() {
   const router = useRouter();
-  const { login } = useAuth();
+  const { refreshSession } = useAuth();
 
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
@@ -39,24 +39,20 @@ export default function SignUpPage() {
       // Route through the shared API client: 15s timeout, tolerant body
       // parsing, and the mapped network-error message instead of a raw
       // "Failed to fetch" or a stuck "Registering..." button.
-      const data = await apiRequest<{ token: string; user: any }>("/auth/signup", {
-        method: "POST",
-        body: JSON.stringify({
-          name,
-          email,
-          password,
-          phone,
-          image,
-        }),
-        auth: false,
-      });
-
-      if (!data?.token || !data?.user) {
-        throw new Error("Invalid sign-up response");
+      // Better Auth registration; role is always customer server-side.
+      const { data, error } = await authClient.signUp.email({
+        name,
+        email,
+        password,
+        image: image || undefined,
+        phone,
+      } as any);
+      if (error || !data?.user) {
+        throw new Error(error?.message || "Registration failed");
       }
-
+      await refreshSession();
       toast.success("Account created successfully!");
-      login(data.token, data.user);
+      router.push("/dashboard/customer");
     } catch (err: any) {
       toast.error(err.message || "Registration failed");
     } finally {
@@ -67,9 +63,9 @@ export default function SignUpPage() {
   const handleGoogleSignIn = async () => {
     // Always use a deployed API in production; never fall back to localhost.
     // Render is primary, Railway backup (chosen via a short health check).
-    window.location.href = await resolveGoogleSignInUrl({
-      returnTo: window.location.origin,
-      redirect: "/dashboard/customer",
+    await authClient.signIn.social({
+      provider: "google",
+      callbackURL: "/dashboard/customer",
     });
   };
 

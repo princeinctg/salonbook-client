@@ -10,9 +10,12 @@
   },
   "dependencies": {
     "@tanstack/react-query": "^5.108.0",
+    "bcryptjs": "^3.0.3",
+    "better-auth": "^1.7.30",
     "clsx": "^2.1.1",
     "framer-motion": "^14.14.0",
     "lucide-react": "^1.74.0",
+    "mongodb": "^7.10.0",
     "next": "14.2.24",
     "react": "^18",
     "react-dom": "^18",

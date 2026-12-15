@@ -1,6 +1,6 @@
 "use client";
 
-import { apiRequest, resolveGoogleSignInUrl } from "@/lib/api";
+import { authClient } from "@/lib/auth-client";
 import React, { useState, Suspense, useRef } from "react";
 import Link from "next/link";
 import Image from "next/image";
@@ -110,24 +110,17 @@ function SignInContent() {
     setLoading(true);
 
     try {
-      const data = await apiRequest<{ token: string; user: any }>("/auth/signin", {
-        method: "POST",
-        body: JSON.stringify({ email, password }),
-        // Auth endpoints must not carry a stale stored token.
-        auth: false,
-      });
-
-      if (!data?.token || !data?.user) {
-        throw new Error("Invalid sign-in response");
+      // Better Auth email/password sign-in (Phase 2A).
+      const { data, error } = await authClient.signIn.email({ email, password });
+      if (error || !data?.user) {
+        throw new Error(error?.message || "Invalid email or password");
       }
-
+      const sessionUser = await refreshSession();
       toast.success("Welcome back!");
-      // login() navigates to the role dashboard itself; only navigate
-      // separately when an explicit safe redirect was requested.
-      login(data.token, data.user, { redirect: !isSafeInternalPath(redirect) });
-
       if (isSafeInternalPath(redirect)) {
         router.push(redirect as string);
+      } else {
+        router.push(sessionUser?.role === "admin" ? "/dashboard/admin" : "/dashboard/customer");
       }
     } catch (err: any) {
       toast.error(err?.message || "Failed to sign in");
@@ -136,8 +129,8 @@ function SignInContent() {
     }
   };
 
-  // Demo buttons auto-fill the evaluation credentials into the form,
-  // then sign in through the normal credential flow.
+  // Demo buttons auto-fill the evaluation credentials, then sign in
+  // through Better Auth email/password.
   const handleDemoLogin = async (role: "customer" | "admin") => {
     const demoEmail = role === "admin" ? "admin@salonbook.com" : "customer@salonbook.com";
     const demoPassword = role === "admin" ? "Admin123" : "Customer123";
@@ -146,18 +139,13 @@ function SignInContent() {
     setLoading(true);
     try {
       await new Promise((resolve) => setTimeout(resolve, 600));
-      const data = await apiRequest("/auth/signin", {
-        method: "POST",
-        auth: false,
-        body: JSON.stringify({ email: demoEmail, password: demoPassword }),
-      });
-      if (!data?.token || !data?.user) {
-        throw new Error("Demo login is not available right now.");
-      }
+      const { error } = await authClient.signIn.email({ email: demoEmail, password: demoPassword });
+      if (error) throw new Error(error.message || "Demo login is not available right now.");
+      await refreshSession();
       toast.success(
         role === "admin" ? "Signed in as Demo Admin" : "Signed in as Demo Customer"
       );
-      login(data.token, data.user);
+      router.push(role === "admin" ? "/dashboard/admin" : "/dashboard/customer");
     } catch (err: any) {
       toast.error(err?.message || "Demo login is not available right now.");
     } finally {
@@ -170,9 +158,10 @@ function SignInContent() {
     // fail over mid-flight, so the backend (Render primary, Railway backup)
     // is chosen with a short health check first. Let the API pick the
     // role-based dashboard unless a safe path was requested.
-    window.location.href = await resolveGoogleSignInUrl({
-      returnTo: window.location.origin,
-      redirect: isSafeInternalPath(redirect) ? (redirect as string) : undefined,
+    // Better Auth Google provider; callback is /api/auth/callback/google.
+    await authClient.signIn.social({
+      provider: "google",
+      callbackURL: isSafeInternalPath(redirect) ? (redirect as string) : "/dashboard/customer",
     });
   };
 

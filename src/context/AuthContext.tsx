@@ -3,6 +3,7 @@
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { apiFetch, apiRequest, isAuthError, isNetworkError } from "@/lib/api";
+import { authClient, getBetterAuthToken, clearBetterAuthTokenCache } from "@/lib/auth-client";
 
 export interface User {
   id: string;
@@ -181,6 +182,36 @@ async function restoreFromCookie(): Promise<User | null> {
   }
 }
 
+/**
+ * Better Auth session restore (Phase 2A): the BA session cookie is
+ * first-party; when present it is the session source and a short-lived
+ * BA JWT becomes the API token. Returns null when there is no BA
+ * session, letting the legacy flow below run unchanged (rollback).
+ */
+async function restoreBetterAuthSession(): Promise<{ token: string; user: User } | null> {
+  try {
+    const { data } = await authClient.getSession();
+    if (!data?.user) return null;
+    const token = await getBetterAuthToken();
+    if (!token) return null;
+    const u: any = data.user;
+    return {
+      token,
+      user: {
+        id: u.id,
+        name: u.name,
+        email: u.email,
+        image: u.image || "",
+        phone: u.phone || "",
+        role: u.role === "admin" ? "admin" : "customer",
+        isBlocked: Boolean(u.isBlocked),
+      },
+    };
+  } catch {
+    return null;
+  }
+}
+
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [token, setToken] = useState<string | null>(null);
@@ -193,6 +224,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     let cancelled = false;
+    // Better Auth first; legacy stored-token flow remains as fallback.
+    restoreBetterAuthSession().then((ba) => {
+      if (cancelled || !ba) return;
+      setToken(ba.token);
+      setUser(ba.user);
+      persistUser(ba.user);
+      setSessionHint();
+      setIsLoading(false);
+    });
     const stored = loadStoredSession();
 
     if (!stored) {
@@ -297,6 +337,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   );
 
   const refreshSession = useCallback(async (): Promise<User | null> => {
+    const ba = await restoreBetterAuthSession();
+    if (ba) {
+      setToken(ba.token);
+      setUser(ba.user);
+      persistUser(ba.user);
+      setSessionHint();
+      return ba.user;
+    }
     const stored = loadStoredSession();
     try {
       if (stored) {
@@ -347,6 +395,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       // revoke the session in the shared database. apiFetch fails over, so
       // sign-out still reaches a backend when the primary is down.
       const stored = loadStoredSession();
+      await authClient.signOut().catch(() => {});
+      clearBetterAuthTokenCache();
       await apiFetch("/auth/signout", { method: "POST" }, stored?.token).catch(
         () => {}
       );
